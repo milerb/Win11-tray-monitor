@@ -239,3 +239,7 @@ No maintainer donation page was found for `eframe`, `egui`, `egui_plot`, `window
 ## License
 
 MIT License. See `LICENSE` and `THIRD_PARTY_LICENSES.txt` (also installed under `licenses\`). Third-party crates remain under their respective licenses: all resolved Windows crates use permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, MPL-2.0, CC0-1.0, Unicode-3.0, and OFL/UFL font licenses); none are copyleft at the application level. The bundled PawnIO installer and PawnIO.Modules binaries keep their own GPL/LGPL licenses (`redist\COPYING.PawnIO.txt`, `redist\COPYING.PawnIO.Modules.txt`).
+
+# Notes
+
+This is a vibecoded app. Use at your own risk. If you can, validate the code or use an LLM for vulnerability checks. I don't even know how to write rust code. It was just fun building an app that i can use and turning an idea into a working app feels good. Did I learn something? Maybe? Is it fun? A bit. I used Free models from OpenCode BTW!
