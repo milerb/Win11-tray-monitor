@@ -1,0 +1,21 @@
+# Temporary files, test scripts, and screenshots
+/.temp/
+
+# Distribution folder containing packaged setup.exe
+/dist/
+
+# Redistributable files included during compile.
+/redist/
+
+# Build Scripts.
+/scripts/
+
+# Rust / Cargo build artifacts (debug, release, flycheck)
+/target/
+*.pdb
+*.rlib
+*.rmeta
+*.exe
+
+SPEC.md
+summary.md

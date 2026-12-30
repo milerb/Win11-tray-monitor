@@ -1,0 +1,49 @@
+[package]
+name = "win11-tray-monitor"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+# Core GUI & Multi-Viewport
+eframe = { version = "0.30", features = ["persistence", "default_fonts"] }
+egui = "0.30"
+egui_plot = "0.30"
+
+# System Tray & Context Menu
+tray-icon = "0.19"
+muda = "0.15"
+
+# Telemetry & Hardware Sensors
+sysinfo = "0.33"
+nvml-wrapper = "0.10"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Power",
+    "Win32_System_WindowsProgramming",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Com",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+] }
+
+# Serialization, Config & Concurrency
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+directories = "5.0"
+crossbeam-channel = "0.5"
+pawnio-rs = "0.1.0"
+
+# egui_plot ships with the reference stack (SPEC.md) and is kept as part of the
+# plotting toolkit; the compact taskbar sparklines are hand-painted with egui
+# shapes for per-tile scaling, so the crate is intentionally not imported yet.
+[lints.cargo]
+unused_dependencies = "allow"
