@@ -11,12 +11,17 @@ mod ui;
 use egui::{ViewportCommand, ViewportId};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use telemetry::WorkerHandle;
 use ui::overlay_widget;
 use ui::MonitorApp;
 
 /// Title of the main configuration window (also used to locate its HWND).
 pub const ROOT_TITLE: &str = "Win11 Tray Monitor";
+/// Named mutex held for the lifetime of the process. Inno Setup's `AppMutex`
+/// uses the same name to detect a running instance.
+#[cfg(windows)]
+pub const INSTANCE_MUTEX_NAME: &str = r"Local\Win11TrayMonitorMutex";
 /// `muda` menu id of the "Open" item.
 pub const MENU_OPEN: &str = "open";
 /// `muda` menu id of the "Exit" item.
@@ -111,6 +116,62 @@ fn harden_dll_loading() {
 
 #[cfg(not(windows))]
 fn harden_dll_loading() {}
+
+/// Handle kept alive (intentionally never closed) until the OS tears down the
+/// process, so the named mutex stays signaled for Inno Setup's `AppMutex`.
+#[cfg(windows)]
+static INSTANCE_MUTEX: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+/// Create the single-instance / installer-detection mutex.
+///
+/// Returns `true` for the first instance (or if mutex creation fails, to avoid
+/// blocking startup on a locked-down machine). When another instance already
+/// holds the mutex, its window is restored and `false` is returned.
+#[cfg(windows)]
+fn acquire_instance_mutex() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = INSTANCE_MUTEX_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    match unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) } {
+        Ok(handle) => {
+            let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+            let _ = INSTANCE_MUTEX.set(handle.0 as isize);
+            if already_exists {
+                focus_existing_instance();
+                false
+            } else {
+                true
+            }
+        }
+        Err(_) => true,
+    }
+}
+
+#[cfg(not(windows))]
+fn acquire_instance_mutex() -> bool {
+    true
+}
+
+/// Bring the already running instance's main window to the foreground.
+#[cfg(windows)]
+fn focus_existing_instance() {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR::null(), w!("Win11 Tray Monitor")) } {
+        if !hwnd.0.is_null() {
+            let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+            let _ = unsafe { SetForegroundWindow(hwnd) };
+        }
+    }
+}
 
 #[cfg(windows)]
 fn root_hwnd() -> Option<windows::Win32::Foundation::HWND> {
@@ -231,12 +292,19 @@ impl AppControl {
         }
     }
 
-    /// Cleanly terminate: stop polling, close the viewports and exit the event
-    /// loop. Safe to call from the tray menu or the widget context menu.
+    /// Cleanly terminate: stop polling (dropping all PawnIO handles), remove
+    /// tray resources, close the viewports and exit the event loop. Safe to call
+    /// from the tray menu or the widget context menu.
     pub fn request_exit(&self) {
         if self.exiting.swap(true, Ordering::SeqCst) {
             return;
         }
+        // Stop the telemetry worker first and join it: this drops the Collector
+        // and its PawnIO device handles before the driver can be uninstalled.
+        self.worker.shutdown();
+        // Remove live badge icons and cancel their Win32 refresh timer.
+        crate::tray_badge::shutdown();
+
         // A hidden window receives no paint events, so make it visible first;
         // `App::update` then sends `ViewportCommand::Close` without cancelling.
         #[cfg(windows)]
@@ -260,6 +328,16 @@ impl AppControl {
         self.ctx
             .send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
         self.ctx.request_repaint();
+
+        // Failsafe: if the hidden eframe event loop does not process the close
+        // command promptly, terminate anyway so no process lingers in Task
+        // Manager (and no detached thread keeps PawnIO handles open).
+        let _ = std::thread::Builder::new()
+            .name("win11tm-exit".to_string())
+            .spawn(|| {
+                std::thread::sleep(Duration::from_millis(600));
+                std::process::exit(0);
+            });
     }
 }
 
@@ -315,6 +393,9 @@ fn max_window_size_for(work_area: Option<[f32; 2]>) -> egui::Vec2 {
 
 fn main() -> eframe::Result<()> {
     harden_dll_loading();
+    if !acquire_instance_mutex() {
+        return Ok(());
+    }
     let minimized_flag = parse_args();
     let mut cfg = config::load();
     cfg.sanitize();

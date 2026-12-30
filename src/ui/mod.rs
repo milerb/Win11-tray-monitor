@@ -776,6 +776,11 @@ impl eframe::App for MonitorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // ---- Exit path -------------------------------------------------------
         if self.control.exiting.load(Ordering::SeqCst) {
+            self.save_config_now();
+            self.worker.shutdown();
+            crate::tray_badge::shutdown();
+            self.tray.take();
+            self.tray_menu.take();
             // Do NOT cancel the close request; eframe closes the root viewport
             // and with it the whole event loop (including the overlay).
             ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -995,12 +1000,16 @@ impl eframe::App for MonitorApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_config_now();
+        // Join the telemetry worker so every PawnIO handle is closed before the
+        // process (and driver) can be removed.
         self.worker.shutdown();
         // Remove the tray badge icons and timer first, then the main tray icon
         // and native menus.
         crate::tray_badge::shutdown();
         self.tray.take();
         self.tray_menu.take();
+        // Do not let detached tray/winit threads keep the process alive.
+        std::process::exit(0);
     }
 }
 

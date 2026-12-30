@@ -165,6 +165,8 @@ This runs `cargo build --release`, copies the executable to `dist\win11-tray-mon
 
 At install time the Inno script checks the PawnIO uninstall registry key and `PawnIO\PawnIOLib.dll`; if missing it extracts the bundled `redist\PawnIO_setup.exe` and runs `-install -silent` before copying the app. When PawnIO is already present the driver step is skipped.
 
+The app holds `Local\Win11TrayMonitorMutex` for its lifetime (single-instance guard and Inno Setup `AppMutex` detection). Closing the window (`X`) hides it to the tray; **Exit** from the tray/menu joins the telemetry worker (closing PawnIO handles), removes tray resources, and terminates the process. The uninstaller terminates any running app first with `taskkill /F`, then silently uninstalls the PawnIO driver (`uninstall.exe` / bundled `PawnIO_setup.exe`, with `sc stop`/`delete` fallback), deletes the `HKCU\...\Run\win11-tray-monitor` AutoStart value, and removes the installed files.
+
 ### Tests and checks
 
 ```powershell

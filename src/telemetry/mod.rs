@@ -12,6 +12,7 @@ use crate::config::{
 use crossbeam_channel::{bounded, unbounded, Receiver, RecvTimeoutError, Sender, TrySendError};
 use egui::ViewportId;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -94,6 +95,9 @@ pub struct WorkerHandle {
     cmd_tx: Sender<WorkerCommand>,
     join: Mutex<Option<std::thread::JoinHandle<()>>>,
     latest: Arc<Mutex<Option<TelemetrySnapshot>>>,
+    /// Set on shutdown so the loop exits between samples as well as on the
+    /// command channel, guaranteeing PawnIO handles are dropped promptly.
+    shutdown_flag: Arc<AtomicBool>,
 }
 
 impl WorkerHandle {
@@ -111,7 +115,11 @@ impl WorkerHandle {
     }
 
     /// Stop the worker thread and wait for it to finish. Idempotent.
+    ///
+    /// Joining guarantees the `Collector` (and every PawnIO driver handle it
+    /// owns) has been dropped before this returns.
     pub fn shutdown(&self) {
+        self.shutdown_flag.store(true, Ordering::SeqCst);
         let _ = self.cmd_tx.send(WorkerCommand::Shutdown);
         if let Ok(mut guard) = self.join.lock() {
             if let Some(handle) = guard.take() {
@@ -136,20 +144,21 @@ pub fn spawn(
     let (snapshot_tx, snapshot_rx) = bounded::<TelemetrySnapshot>(16);
     let latest: Arc<Mutex<Option<TelemetrySnapshot>>> = Arc::new(Mutex::new(None));
 
+    let shutdown_flag = Arc::new(AtomicBool::new(false));
+    let thread_shutdown = shutdown_flag.clone();
     let thread_latest = latest.clone();
     let thread_rx = snapshot_rx.clone();
     let join = std::thread::Builder::new()
         .name("win11tm-telemetry".to_string())
         .spawn(move || {
-            worker_loop(
-                initial_tick_ms,
-                &cmd_rx,
-                &snapshot_tx,
-                &thread_rx,
-                &thread_latest,
-                &ctx,
-                overlay_id,
-            );
+            let ch = WorkerChannels {
+                cmd_rx: &cmd_rx,
+                snapshot_tx: &snapshot_tx,
+                snapshot_rx: &thread_rx,
+                latest: &thread_latest,
+                shutdown: &thread_shutdown,
+            };
+            worker_loop(initial_tick_ms, &ch, &ctx, overlay_id);
         })
         .ok();
 
@@ -158,17 +167,23 @@ pub fn spawn(
             cmd_tx,
             join: Mutex::new(join),
             latest,
+            shutdown_flag,
         },
         snapshot_rx,
     )
 }
 
+struct WorkerChannels<'a> {
+    cmd_rx: &'a Receiver<WorkerCommand>,
+    snapshot_tx: &'a Sender<TelemetrySnapshot>,
+    snapshot_rx: &'a Receiver<TelemetrySnapshot>,
+    latest: &'a Arc<Mutex<Option<TelemetrySnapshot>>>,
+    shutdown: &'a AtomicBool,
+}
+
 fn worker_loop(
     initial_tick_ms: u64,
-    cmd_rx: &Receiver<WorkerCommand>,
-    snapshot_tx: &Sender<TelemetrySnapshot>,
-    snapshot_rx: &Receiver<TelemetrySnapshot>,
-    latest: &Arc<Mutex<Option<TelemetrySnapshot>>>,
+    ch: &WorkerChannels<'_>,
     ctx: &egui::Context,
     overlay_id: ViewportId,
 ) {
@@ -177,23 +192,23 @@ fn worker_loop(
     collector.prime();
 
     let mut seq: u64 = 0;
-    loop {
+    while !ch.shutdown.load(Ordering::SeqCst) {
         let mut snapshot = collector.collect();
         seq = seq.wrapping_add(1);
         snapshot.seq = seq;
 
         // Publish: shared cell first (overlay reads it), then the channel.
-        if let Ok(mut guard) = latest.lock() {
+        if let Ok(mut guard) = ch.latest.lock() {
             *guard = Some(snapshot.clone());
         }
-        match snapshot_tx.try_send(snapshot) {
+        match ch.snapshot_tx.try_send(snapshot) {
             Ok(()) => {}
             Err(TrySendError::Full(snapshot)) => {
                 // UI is behind: drop the oldest queued snapshot and deliver the newest.
-                let _ = snapshot_rx.try_recv();
-                let _ = snapshot_tx.try_send(snapshot);
+                let _ = ch.snapshot_rx.try_recv();
+                let _ = ch.snapshot_tx.try_send(snapshot);
             }
-            Err(TrySendError::Disconnected(_)) => return,
+            Err(TrySendError::Disconnected(_)) => break,
         }
 
         ctx.request_repaint();
@@ -203,16 +218,18 @@ fn worker_loop(
         let deadline = Instant::now() + Duration::from_millis(tick_ms);
         let remaining = deadline.saturating_duration_since(Instant::now());
         if !remaining.is_zero() {
-            match cmd_rx.recv_timeout(remaining) {
+            match ch.cmd_rx.recv_timeout(remaining) {
                 Ok(WorkerCommand::SetTick(new_tick)) => {
                     // Sample immediately so the new interval takes effect at once.
                     tick_ms = new_tick.clamp(MIN_TICK_MS, MAX_TICK_MS);
                 }
-                Ok(WorkerCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(WorkerCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
+    // Drop the Collector (and its PawnIO device handles) before the thread ends.
+    drop(collector);
 }
 
 // ---------------------------------------------------------------------------
@@ -812,9 +829,10 @@ mod tests {
         // Latest snapshot is shared for the overlay.
         assert!(handle.latest().lock().unwrap().is_some());
 
-        // Shutdown stops the thread promptly.
+        // Shutdown stops the thread promptly and sets the shutdown flag.
         let t0 = Instant::now();
         handle.shutdown();
+        assert!(handle.shutdown_flag.load(Ordering::SeqCst));
         assert!(t0.elapsed() < Duration::from_secs(2));
         handle.shutdown(); // idempotent
     }

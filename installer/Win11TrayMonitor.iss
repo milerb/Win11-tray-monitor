@@ -25,8 +25,12 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-; Elevation is needed only to write to {autopf} and install the PawnIO driver.
+; Elevation is needed only to write to {autopf} and install/remove the PawnIO driver.
+; AppMutex matches the named mutex held by the running app so setup can detect it.
 PrivilegesRequired=admin
+AppMutex=Local\Win11TrayMonitorMutex
+CloseApplications=yes
+RestartApplications=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.22000
@@ -36,8 +40,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=..\assets\logo.ico
+; HKCU is used intentionally to delete the app's own AutoStart value on uninstall.
+UsedUserAreasWarning=no
 SetupLogging=yes
-CloseApplications=yes
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\logo.ico
 
@@ -53,8 +58,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 ; App icon used by Start Menu / Desktop shortcuts and Add/Remove Programs.
 Source: "..\assets\logo.ico"; DestDir: "{app}"; Flags: ignoreversion
-; Extracted to {tmp} only when PrepareToInstall needs to run the driver setup.
+; Extracted to {tmp} when PrepareToInstall needs to run the driver setup, and
+; installed to {app} so the uninstaller can remove the driver later.
 Source: "..\redist\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "..\redist\PawnIO_setup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\redist\COPYING.PawnIO.Modules.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\redist\COPYING.PawnIO.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_LICENSES.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
@@ -67,6 +74,23 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 [Run]
 ; Launch as the original non-elevated user so the app does not inherit setup's admin token.
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[Registry]
+; Remove the app's AutoStart entry (created by the app itself) on uninstall.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "win11-tray-monitor"; Flags: uninsdeletevalue
+
+[UninstallRun]
+; Kill the app first so every PawnIO device handle is released before the driver
+; is uninstalled. [UninstallRun] executes before any installed files are removed.
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Win11-tray-monitor.exe /T"; Flags: runhidden waituntilterminated; RunOnceId: "KillWin11TrayMonitor"
+; Silently uninstall the PawnIO driver and its kernel service.
+Filename: "{commonpf}\PawnIO\uninstall.exe"; Parameters: "-uninstall -silent"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "UninstallPawnIO"
+; Fallback for non-default PawnIO install locations: the bundled setup reads
+; InstallLocation from the uninstall registry key.
+Filename: "{app}\PawnIO_setup.exe"; Parameters: "-uninstall -silent"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "UninstallPawnIOBundled"
+; Fallback: stop and delete the kernel service if the uninstaller left it behind.
+Filename: "{sys}\sc.exe"; Parameters: "stop PawnIO"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "StopPawnIOService"
+Filename: "{sys}\sc.exe"; Parameters: "delete PawnIO"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "DeletePawnIOService"
 
 [UninstallDelete]
 ; Configuration stays in %APPDATA%\win11-tray-monitor so settings survive uninstall.
