@@ -153,7 +153,7 @@ cargo build
 cargo build --release
 ```
 
-The release executable is `target\release\win11-tray-monitor.exe`. A packaged non-elevated copy (with `asInvoker` manifest) and the one-click installer are produced in `dist\`.
+The release executable is `target\release\win11-tray-monitor.exe`. `build.rs` embeds `assets\logo.ico` as the executable's icon resource (using `rc.exe` from the Windows SDK), so the standalone exe shows the icon in Explorer, the window title bar and the taskbar. A packaged non-elevated copy (with `asInvoker` manifest) and the one-click installer are produced in `dist\`.
 
 ### One-click installer
 
@@ -161,7 +161,7 @@ The release executable is `target\release\win11-tray-monitor.exe`. A packaged no
 powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 ```
 
-This runs `cargo build --release`, copies the executable to `dist\win11-tray-monitor.exe`, embeds `app.manifest` (`asInvoker`) with `mt.exe`, and compiles `installer\Win11TrayMonitor.iss` with Inno Setup (`ISCC.exe`) into `dist\Win11TrayMonitor-Setup.exe`. The script finds `mt.exe` from the Windows SDK / Visual Studio path and `ISCC.exe` from an installed Inno Setup 7 (or bootstraps a local copy into `.temp\inno` after verifying its SHA-256 and Authenticode signature). Options: `-SkipCargo`, `-Iscc <path>`, `-Mt <path>`.
+This runs `cargo build --release`, copies the executable to `dist\win11-tray-monitor.exe`, embeds `app.manifest` (`asInvoker`) with `mt.exe`, and compiles `installer\Win11TrayMonitor.iss` with Inno Setup (`ISCC.exe`) into `dist\Win11TrayMonitor-Setup.exe`. `assets\logo.ico` is used as the setup executable's icon and installed to the app folder, where it is also assigned to the Start Menu and Desktop shortcuts and to the app's entry in **Apps & Features / Uninstall a program**. The script finds `mt.exe` / `rc.exe` from the Windows SDK / Visual Studio path and `ISCC.exe` from an installed Inno Setup 7 (or bootstraps a local copy into `.temp\inno` after verifying its SHA-256 and Authenticode signature). Options: `-SkipCargo`, `-Iscc <path>`, `-Mt <path>`.
 
 At install time the Inno script checks the PawnIO uninstall registry key and `PawnIO\PawnIOLib.dll`; if missing it extracts the bundled `redist\PawnIO_setup.exe` and runs `-install -silent` before copying the app. When PawnIO is already present the driver step is skipped.
 
@@ -185,8 +185,11 @@ cargo test autostart_registry_round_trip -- --ignored --nocapture
 
 ```
 app.manifest               asInvoker UAC manifest (standard-user app)
+assets/
+  logo.ico                 App icon (embedded in exe, setup, shortcuts, Add/Remove Programs)
+build.rs                   Embeds assets\logo.ico as the Win32 icon resource
 installer/
-  Win11TrayMonitor.iss     Inno Setup script: app + silent PawnIO driver install
+  Win11TrayMonitor.iss     Inno Setup script: app + icon + silent PawnIO driver install
 scripts/
   build-installer.ps1      Release build, manifest embed, installer compile
   generate-third-party-licenses.ps1

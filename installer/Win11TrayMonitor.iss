@@ -35,10 +35,11 @@ OutputBaseFilename=Win11TrayMonitor-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\assets\logo.ico
 SetupLogging=yes
 CloseApplications=yes
 UninstallDisplayName={#MyAppName}
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\logo.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -50,6 +51,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Standard-user release executable, staged by scripts\build-installer.ps1 with
 ; app.manifest embedded (asInvoker).
 Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; App icon used by Start Menu / Desktop shortcuts and Add/Remove Programs.
+Source: "..\assets\logo.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; Extracted to {tmp} only when PrepareToInstall needs to run the driver setup.
 Source: "..\redist\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "..\redist\COPYING.PawnIO.Modules.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
@@ -58,8 +61,8 @@ Source: "..\THIRD_PARTY_LICENSES.txt"; DestDir: "{app}\licenses"; Flags: ignorev
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\logo.ico"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\logo.ico"; Tasks: desktopicon
 
 [Run]
 ; Launch as the original non-elevated user so the app does not inherit setup's admin token.

@@ -7,9 +7,6 @@
 # Redistributable files included during compile.
 /redist/
 
-# Build Scripts.
-/scripts/
-
 # Rust / Cargo build artifacts (debug, release, flycheck)
 /target/
 *.pdb
